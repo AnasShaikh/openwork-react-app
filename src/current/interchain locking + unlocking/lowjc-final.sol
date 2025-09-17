@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.22;
 
-import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
-import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
-import { OwnableUpgradeable } from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
-import { ReentrancyGuardUpgradeable } from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/Strings.sol";
@@ -49,10 +47,8 @@ interface ILayerZeroBridge {
 }
 
 contract CrossChainLocalOpenWorkJobContract is 
-    Initializable,
-    ReentrancyGuardUpgradeable,
-    OwnableUpgradeable,
-    UUPSUpgradeable
+    ReentrancyGuard,
+    Ownable
 {
     using SafeERC20 for IERC20;
     
@@ -144,22 +140,13 @@ contract CrossChainLocalOpenWorkJobContract is
     event DisputeResolved(string indexed jobId, bool jobGiverWins, address winner, uint256 amount);
     event BridgeSet(address indexed bridge);
     
-    /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor() {
-        _disableInitializers();
-    }
-    
-    function initialize(
+    constructor(
         address _owner, 
         address _usdtToken, 
         uint32 _chainId,
         address _bridge,
         address _cctpSender
-    ) public initializer {
-        __ReentrancyGuard_init();
-        __Ownable_init(_owner);
-        __UUPSUpgradeable_init();
-        
+    ) Ownable(_owner) {
         usdtToken = IERC20(_usdtToken);
         chainId = _chainId;
         bridge = ILayerZeroBridge(_bridge);
@@ -171,14 +158,7 @@ contract CrossChainLocalOpenWorkJobContract is
         usdtToken = IERC20(_newToken);
     }
     
-function _authorizeUpgrade(address /* newImplementation */) internal view override {
-    require(owner() == _msgSender() || address(bridge) == _msgSender(), "Unauthorized upgrade");
-}
-
-function upgradeFromDAO(address newImplementation) external {
-    require(msg.sender == address(bridge), "Only bridge can upgrade");
-    upgradeToAndCall(newImplementation, "");
-}    
+    
     // ==================== ADMIN FUNCTIONS ====================
     
     function setBridge(address _bridge) external onlyOwner {
