@@ -80,11 +80,11 @@ contract CrossChainRewardsContract is
     }
     
     function _authorizeUpgrade(address /* newImplementation */) internal view override {
-        require(owner() == _msgSender() || address(bridge) == _msgSender(), "Unauthorized upgrade");
+        require(owner() == _msgSender() || address(bridge) == _msgSender() || address(mainDAO) == _msgSender(), "Unauthorized upgrade");
     }
 
     function upgradeFromDAO(address newImplementation) external {
-        require(msg.sender == address(bridge), "Only bridge can upgrade");
+        require(msg.sender == address(mainDAO), "Only DAO can upgrade");
         upgradeToAndCall(newImplementation, "");
     }
 

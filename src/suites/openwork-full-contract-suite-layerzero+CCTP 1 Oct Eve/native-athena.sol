@@ -133,6 +133,21 @@ interface IOpenworkGenesis {
         uint256 selectedApplicationId;
     }
 
+    struct MilestonePayment {
+        string descriptionHash;
+        uint256 amount;
+    }
+
+    struct Application {
+        uint256 id;
+        string jobId;
+        address applicant;
+        string applicationHash;
+        MilestonePayment[] proposedMilestones;
+        uint32 preferredPaymentChainDomain;
+        address preferredPaymentAddress;
+    }
+
     // Oracle setters
     function setOracle(string memory name, address[] memory members, string memory shortDescription, string memory hashOfDetails, address[] memory skillVerifiedAddresses) external;
     function addOracleMember(string memory oracleName, address member) external;
@@ -161,6 +176,7 @@ interface IOpenworkGenesis {
     
     // Getters
     function getJob(string memory jobId) external view returns (Job memory);
+    function getJobApplication(string memory jobId, uint256 applicationId) external view returns (Application memory);
     function getOracle(string memory oracleName) external view returns (Oracle memory);
     function getOracleMembers(string memory oracleName) external view returns (address[] memory);
     function getSkillVerificationDate(string memory oracleName, address user) external view returns (uint256);
@@ -718,26 +734,52 @@ contract NativeAthenaProductionCCTP is
         require(dispute.timeStamp > 0, "Dispute does not exist");
         require(!dispute.isFinalized, "Dispute already finalized");
         
-        bool winningSide = dispute.votesFor > dispute.votesAgainst;
-        genesis.finalizeDispute(_disputeId, winningSide);
+        bool disputeRaiserWins = dispute.votesFor > dispute.votesAgainst;
+        genesis.finalizeDispute(_disputeId, disputeRaiserWins);
         
-        // Handle disputed funds release using Genesis Job struct (FIXED INTERFACE)
+        // NEW LOGIC: Fund release based on dispute outcome and parties
         if (address(nowjContract) != address(0)) {
             IOpenworkGenesis.Job memory job = genesis.getJob(_disputeId);
             
-            address winner = winningSide ? job.jobGiver : job.selectedApplicant;
-            uint32 winnerChainDomain = _parseJobIdForChainDomain(_disputeId);
+            bool shouldReleaseFunds = false;
+            address fundRecipient = address(0);
+            uint32 targetChainDomain = 0;
             
-            if (winner != address(0)) {
-                uint256 disputeAmount = dispute.disputedAmount;
-                nowjContract.releaseDisputedFunds(winner, disputeAmount, winnerChainDomain);
+            if (dispute.disputeRaiserAddress == job.jobGiver) {
+                // Job giver raised the dispute
+                if (disputeRaiserWins) {
+                    // Job giver wins - funds go to job giver
+                    shouldReleaseFunds = true;
+                    fundRecipient = job.jobGiver;
+                    targetChainDomain = _parseJobIdForChainDomain(_disputeId);
+                }
+                // Job giver loses - funds stay in contract (no release)
+            } else {
+                // Applicant raised the dispute
+                if (disputeRaiserWins) {
+                    // Applicant wins - funds go to applicant
+                    shouldReleaseFunds = true;
+                    fundRecipient = dispute.disputeRaiserAddress; // Should be the applicant
+                    IOpenworkGenesis.Application memory app = genesis.getJobApplication(_disputeId, job.selectedApplicationId);
+                    targetChainDomain = app.preferredPaymentChainDomain;
+                }
+                // Applicant loses - funds stay in contract (no release)
+            }
+            
+            // Release funds if conditions are met
+            if (shouldReleaseFunds && fundRecipient != address(0)) {
+                nowjContract.releaseDisputedFunds(
+                    fundRecipient,
+                    dispute.disputedAmount,
+                    targetChainDomain
+                );
             }
         }
         
         // Distribute fees to winning voters
-        _distributeFeeToWinningVoters(VotingType.Dispute, _disputeId, winningSide, dispute.fees);
+        _distributeFeeToWinningVoters(VotingType.Dispute, _disputeId, disputeRaiserWins, dispute.fees);
         
-        emit DisputeFinalized(_disputeId, winningSide, dispute.votesFor, dispute.votesAgainst);
+        emit DisputeFinalized(_disputeId, disputeRaiserWins, dispute.votesFor, dispute.votesAgainst);
     }
     
     function settleAskAthena(uint256 _athenaId) external {
@@ -904,7 +946,7 @@ contract NativeAthenaProductionCCTP is
         });
     }
     
-    function getAskAthenaApplication(uint256 _applicationId) external view returns (AskAthenaApplication memory) {
+ /*   function getAskAthenaApplication(uint256 _applicationId) external view returns (AskAthenaApplication memory) {
         IOpenworkGenesis.AskAthenaApplication memory genesisApp = genesis.getAskAthenaApplication(_applicationId);
         return AskAthenaApplication({
             id: genesisApp.id,
@@ -920,7 +962,7 @@ contract NativeAthenaProductionCCTP is
             result: genesisApp.result,
             isFinalized: genesisApp.isFinalized
         });
-    }
+    }*/
     
     function getOracle(string memory _oracleName) external view returns (Oracle memory) {
         IOpenworkGenesis.Oracle memory genesisOracle = genesis.getOracle(_oracleName);
@@ -1003,10 +1045,10 @@ contract NativeAthenaProductionCCTP is
         return voters;
     }
     
-    function getDisputeVoterClaimAddress(string memory _disputeId, address _voter) external view returns (address) {
+ /*   function getDisputeVoterClaimAddress(string memory _disputeId, address _voter) external view returns (address) {
         return genesis.getDisputeVoterClaimAddress(_disputeId, _voter);
     }
-    
+    */
     // ==================== EMERGENCY FUNCTIONS ====================
     
     function withdraw() external onlyOwner {
