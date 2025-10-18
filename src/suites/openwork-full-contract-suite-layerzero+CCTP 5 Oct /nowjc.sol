@@ -330,6 +330,11 @@ contract NativeOpenWorkJobContract is
         emit NativeAthenaUpdated(oldNativeAthena, _nativeAthena);
     }
     
+    function setApplicantChainDomain(string memory _jobId, address _applicant, uint32 _chainDomain) external {
+        require(authorizedContracts[msg.sender], "Not authorized");
+        jobApplicantChainDomain[_jobId][_applicant] = _chainDomain;
+    }
+    
     function withdrawFunds(address _to, uint256 _amount) internal {
         require(cctpReceiver != address(0), "CCTP not set");
         require(_to != address(0), "Invalid recipient");
@@ -601,10 +606,10 @@ contract NativeOpenWorkJobContract is
     function applyToJob(address _applicant, string memory _jobId, string memory _applicationHash, string[] memory _descriptions, uint256[] memory _amounts, uint32 _preferredChainDomain) external {
         require(_descriptions.length == _amounts.length, "Length mismatch");
         
-     /*   IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
+       IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         for (uint i = 0; i < job.applicants.length; i++) {
             require(job.applicants[i] != _applicant, "Already applied");
-        }*/
+        }
         
         genesis.addJobApplicant(_jobId, _applicant);
         uint256 applicationId = genesis.getJobApplicationCount(_jobId) + 1;
