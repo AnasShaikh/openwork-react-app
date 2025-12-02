@@ -221,28 +221,53 @@ contract GenesisReaderHelper {
     function getAllDisputeIds() external view returns (string[] memory) {
         string[] memory allJobIds = genesis.getAllJobIds();
         
-        // First pass: count jobs with disputes
-        uint256 disputeCount = 0;
+        // First pass: count total disputes (check multi-disputes per job)
+        uint256 totalDisputes = 0;
         for (uint256 i = 0; i < allJobIds.length; i++) {
-            IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(allJobIds[i]);
-            if (bytes(dispute.jobId).length > 0) {
-                disputeCount++;
+            uint256 disputeCounter = 1;
+            while (disputeCounter <= 10) { // Max 10 disputes per job
+                string memory disputeId = string(abi.encodePacked(allJobIds[i], "-", _toString(disputeCounter)));
+                IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(disputeId);
+                if (bytes(dispute.jobId).length == 0) break;
+                totalDisputes++;
+                disputeCounter++;
             }
         }
         
-        // Second pass: collect dispute IDs
-        string[] memory disputeIds = new string[](disputeCount);
+        // Second pass: collect all dispute IDs
+        string[] memory disputeIds = new string[](totalDisputes);
         uint256 currentIndex = 0;
         
         for (uint256 i = 0; i < allJobIds.length; i++) {
-            IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(allJobIds[i]);
-            if (bytes(dispute.jobId).length > 0) {
-                disputeIds[currentIndex] = allJobIds[i];
+            uint256 disputeCounter = 1;
+            while (disputeCounter <= 10) {
+                string memory disputeId = string(abi.encodePacked(allJobIds[i], "-", _toString(disputeCounter)));
+                IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(disputeId);
+                if (bytes(dispute.jobId).length == 0) break;
+                disputeIds[currentIndex] = disputeId;
                 currentIndex++;
+                disputeCounter++;
             }
         }
         
         return disputeIds;
+    }
+    
+    function _toString(uint256 value) internal pure returns (string memory) {
+        if (value == 0) return "0";
+        uint256 temp = value;
+        uint256 digits;
+        while (temp != 0) {
+            digits++;
+            temp /= 10;
+        }
+        bytes memory buffer = new bytes(digits);
+        while (value != 0) {
+            digits -= 1;
+            buffer[digits] = bytes1(uint8(48 + uint256(value % 10)));
+            value /= 10;
+        }
+        return string(buffer);
     }
     
     /**
@@ -291,12 +316,18 @@ contract GenesisReaderHelper {
         external view returns (IOpenworkGenesis.Dispute[] memory) {
         string[] memory allJobIds = genesis.getAllJobIds();
         
-        // First pass: count active disputes
+        // First pass: count active disputes (check multi-disputes)
         uint256 activeCount = 0;
         for (uint256 i = 0; i < allJobIds.length; i++) {
-            IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(allJobIds[i]);
-            if (dispute.isVotingActive) {
-                activeCount++;
+            uint256 disputeCounter = 1;
+            while (disputeCounter <= 10) {
+                string memory disputeId = string(abi.encodePacked(allJobIds[i], "-", _toString(disputeCounter)));
+                IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(disputeId);
+                if (bytes(dispute.jobId).length == 0) break;
+                if (dispute.isVotingActive) {
+                    activeCount++;
+                }
+                disputeCounter++;
             }
         }
         
@@ -305,10 +336,16 @@ contract GenesisReaderHelper {
         uint256 currentIndex = 0;
         
         for (uint256 i = 0; i < allJobIds.length; i++) {
-            IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(allJobIds[i]);
-            if (dispute.isVotingActive) {
-                activeDisputes[currentIndex] = dispute;
-                currentIndex++;
+            uint256 disputeCounter = 1;
+            while (disputeCounter <= 10) {
+                string memory disputeId = string(abi.encodePacked(allJobIds[i], "-", _toString(disputeCounter)));
+                IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(disputeId);
+                if (bytes(dispute.jobId).length == 0) break;
+                if (dispute.isVotingActive) {
+                    activeDisputes[currentIndex] = dispute;
+                    currentIndex++;
+                }
+                disputeCounter++;
             }
         }
         
