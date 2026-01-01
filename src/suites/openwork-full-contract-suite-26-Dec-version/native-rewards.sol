@@ -71,6 +71,22 @@ contract OpenWorkRewardsContract is
     mapping(address => mapping(uint256 => uint256)) public userGovernanceActionsByBand; // user => band => actions
     mapping(address => uint256) public userTotalGovernanceActions;
 
+    // ==================== TEAM TOKENS POOL ====================
+
+    // Pool configuration (adjustable)
+    uint256 public TEAM_TOKENS_POOL = 150_000_000 * 1e18;  // 150M team tokens (adjustable)
+    uint256 public teamTokensPerGovAction = 150_000 * 1e18;  // Default: 1000 actions for 150M (adjustable)
+
+    // DAO integration (allows DAO to allocate team tokens)
+    address public nativeDAO;
+
+    // Team member allocations
+    mapping(address => uint256) public teamTokensAllocated;  // Each member's total allocation
+    mapping(address => uint256) public teamTokensClaimed;    // Amount already claimed
+    mapping(address => bool) public isTeamMember;            // Quick membership check
+    address[] public teamMembers;                            // List of all team members
+    uint256 public totalTeamTokensAllocated;                 // Sum of all allocations (for validation)
+
     // ==================== EVENTS ====================
     
     event TokensEarnedInBand(

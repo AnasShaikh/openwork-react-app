@@ -50,6 +50,7 @@ contract CrossChainRewardsContract is
     // Simplified rewards tracking - just claimable balances
     mapping(address => uint256) public userClaimableBalance;
     mapping(address => uint256) public userTotalClaimed;
+    mapping(address => uint256) public userTotalUnlocked; // SECURITY FIX: Track total unlocked to prevent double-claims
     
     // Cross-chain tracking
     mapping(uint32 => bool) public authorizedChains;
@@ -109,20 +110,28 @@ contract CrossChainRewardsContract is
     }
 
     /**
-     * @dev Handle sync of claimable rewards from native chain
-     * Called by bridge when user syncs their rewards data
+     * @dev Handle sync of rewards from native chain
+     * SECURITY FIX: Now receives total unlocked (not claimable) and calculates claimable
+     * This prevents double-claims when callbacks fail by using totalClaimed as source of truth
      */
     function handleSyncClaimableRewards(
         address user,
-        uint256 claimableAmount,
+        uint256 totalUnlocked,
         uint32 sourceChain
     ) external {
         require(msg.sender == address(bridge), "Only bridge can call this function");
-        
-        // Update user's claimable balance (overwrites previous value)
-        userClaimableBalance[user] = claimableAmount;
-        
-        emit ClaimableBalanceUpdated(user, claimableAmount, sourceChain);
+
+        // Store total unlocked tokens
+        userTotalUnlocked[user] = totalUnlocked;
+
+        // Calculate claimable = totalUnlocked - totalClaimed
+        // This prevents double-claims even when native callbacks fail
+        uint256 claimable = totalUnlocked > userTotalClaimed[user] ?
+            totalUnlocked - userTotalClaimed[user] : 0;
+
+        userClaimableBalance[user] = claimable;
+
+        emit ClaimableBalanceUpdated(user, claimable, sourceChain);
     }
     
     // ==================== ADMIN FUNCTIONS ====================
