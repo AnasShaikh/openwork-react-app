@@ -195,7 +195,10 @@ interface IOpenworkGenesis {
     function getAskAthenaVoters(uint256 athenaId) external view returns (VoterData[] memory);
     function getDisputeVoterClaimAddress(string memory disputeId, address voter) external view returns (address);
     
-    // NEW: Activity tracking for oracle members
+}
+
+// Interface for ActivityTracker contract (separated from Genesis due to size limits)
+interface IActivityTracker {
     function memberLastActivity(address member) external view returns (uint256);
     function oracleActiveStatus(string memory oracleName) external view returns (bool);
     function updateMemberActivity(address member) external;
@@ -227,7 +230,14 @@ contract NativeAthena is
     
     // Bridge for cross-chain communication
     address public bridge;
-    
+
+    // ActivityTracker contract for member activity and oracle status
+    IActivityTracker public activityTracker;
+
+    // Admin pattern (matches NOWJC)
+    mapping(address => bool) public admins;
+    address public mainDAO;
+
     // Add voting type enum
     enum VotingType {
         Dispute,
@@ -271,9 +281,10 @@ contract NativeAthena is
     // NEW: Oracle activity events
     event OracleStatusUpdated(string indexed oracleName, bool isActive, uint256 activeMemberCount);
     event MemberActivityThresholdUpdated(uint256 newThresholdDays);
-    
+    event AdminUpdated(address indexed admin, bool status);
+
     modifier onlyDAO() {
-        require(msg.sender == daoContract, "Only DAO can call this function");
+        require(msg.sender == daoContract, "DAO");
         _;
     }
     
@@ -305,102 +316,130 @@ contract NativeAthena is
         minOracleMembers = 3;
         votingPeriodMinutes = 60; // 1 hour default
         minStakeRequired = 100;
+        admins[_owner] = true;
     }
-    
+
     function _authorizeUpgrade(address /* newImplementation */) internal view override {
-        require(owner() == _msgSender() || address(bridge) == _msgSender(), "Unauthorized upgrade");
+        require(admins[_msgSender()] || address(bridge) == _msgSender(), "Auth");
     }
     
     function upgradeFromDAO(address newImplementation) external {
-        require(msg.sender == address(bridge), "Only bridge can upgrade");
+        require(msg.sender == address(bridge), "Bridge");
         upgradeToAndCall(newImplementation, "");
     }
     
     // ==================== ADMIN FUNCTIONS ====================
-    
-    function setGenesis(address _genesis) external onlyOwner {
+
+    function setAdmin(address _admin, bool _status) external {
+        require(msg.sender == owner() || msg.sender == mainDAO, "Auth");
+        admins[_admin] = _status;
+        emit AdminUpdated(_admin, _status);
+    }
+
+    function setMainDAO(address _mainDAO) external {
+        require(msg.sender == owner(), "Auth");
+        mainDAO = _mainDAO;
+    }
+
+    function setGenesis(address _genesis) external {
+        require(admins[msg.sender], "Auth");
         address oldGenesis = address(genesis);
         genesis = IOpenworkGenesis(_genesis);
         emit GenesisUpdated(oldGenesis, _genesis);
     }
-    
-    function setNOWJContract(address _nowjContract) external onlyOwner {
+
+    function setNOWJContract(address _nowjContract) external {
+        require(admins[msg.sender], "Auth");
         address oldContract = address(nowjContract);
         nowjContract = INativeOpenWorkJobContract(_nowjContract);
         emit NOWJContractUpdated(oldContract, _nowjContract);
     }
-    
-    function setOracleManager(address _oracleManager) external onlyOwner {
+
+    function setOracleManager(address _oracleManager) external {
+        require(admins[msg.sender], "Auth");
         oracleManager = IOracleManager(_oracleManager);
     }
-    
-    function setDAOContract(address _daoContract) external onlyOwner {
+
+    function setDAOContract(address _daoContract) external {
+        require(admins[msg.sender], "Auth");
         address oldDAO = daoContract;
         daoContract = _daoContract;
         emit DAOContractUpdated(oldDAO, _daoContract);
     }
-    
-    function setUSDCToken(address _usdcToken) external onlyOwner {
+
+    function setUSDCToken(address _usdcToken) external {
+        require(admins[msg.sender], "Auth");
         address oldToken = address(usdcToken);
         usdcToken = IERC20(_usdcToken);
         emit USDCTokenUpdated(oldToken, _usdcToken);
     }
-    
-    function setBridge(address _bridge) external onlyOwner {
+
+    function setBridge(address _bridge) external {
+        require(admins[msg.sender], "Auth");
         address oldBridge = bridge;
         bridge = _bridge;
         emit BridgeUpdated(oldBridge, _bridge);
     }
-    
-    function updateMinOracleMembers(uint256 _newMinMembers) external onlyOwner {
+
+    function setActivityTracker(address _activityTracker) external {
+        require(admins[msg.sender], "Auth");
+        activityTracker = IActivityTracker(_activityTracker);
+    }
+
+    function updateMinOracleMembers(uint256 _newMinMembers) external {
+        require(admins[msg.sender], "Auth");
         minOracleMembers = _newMinMembers;
     }
     
-    function updateVotingPeriod(uint256 _newPeriodMinutes) external onlyOwner {
+    function updateVotingPeriod(uint256 _newPeriodMinutes) external {
+        require(admins[msg.sender], "Auth");
         votingPeriodMinutes = _newPeriodMinutes;
     }
     
-    function updateMinStakeRequired(uint256 _newMinStake) external onlyOwner {
+    function updateMinStakeRequired(uint256 _newMinStake) external {
+        require(admins[msg.sender], "Auth");
         minStakeRequired = _newMinStake;
     }
     
-    function updateMemberActivityThreshold(uint256 _newThresholdDays) external onlyOwner {
+    function updateMemberActivityThreshold(uint256 _newThresholdDays) external {
+        require(admins[msg.sender], "Auth");
         memberActivityThresholdDays = _newThresholdDays;
         emit MemberActivityThresholdUpdated(_newThresholdDays);
     }
     
     // ==================== ORACLE ACTIVE STATUS FUNCTIONS ====================
-    
+
     /**
      * @notice Update the active status of an oracle by counting active members
-     * @dev Anyone can call this function (they pay gas). Expensive operation - only call periodically.
+     * @dev Only admins or OracleManager can call. Expensive operation - only call periodically.
      * @param _oracleName Name of the oracle to update
      */
-    function updateOracleActiveStatus(string memory _oracleName) public {
+    function updateOracleActiveStatus(string memory _oracleName) external {
+        require(admins[msg.sender] || msg.sender == address(oracleManager), "Auth");
         address[] memory members = genesis.getOracleMembers(_oracleName);
         uint256 activeCount = 0;
         uint256 threshold = memberActivityThresholdDays * 1 days;
-        
+
         for (uint256 i = 0; i < members.length; i++) {
-            uint256 lastActivity = genesis.memberLastActivity(members[i]);
+            uint256 lastActivity = activityTracker.memberLastActivity(members[i]);
             if (lastActivity > 0 && (block.timestamp - lastActivity) <= threshold) {
                 activeCount++;
             }
         }
-        
+
         bool isActive = activeCount >= minOracleMembers;
-        genesis.setOracleActiveStatus(_oracleName, isActive);
-        
+        activityTracker.setOracleActiveStatus(_oracleName, isActive);
+
         emit OracleStatusUpdated(_oracleName, isActive, activeCount);
     }
-    
+
     /**
      * @notice Check if an oracle is active (cheap read from cache)
      * @param _oracleName Name of the oracle to check
      * @return bool True if oracle is active
      */
     function isOracleActive(string memory _oracleName) public view returns (bool) {
-        return genesis.oracleActiveStatus(_oracleName);
+        return activityTracker.oracleActiveStatus(_oracleName);
     }
     
     /**
@@ -426,9 +465,9 @@ contract NativeAthena is
         address[] memory members = genesis.getOracleMembers(_oracleName);
         uint256 activeCount = 0;
         uint256 threshold = memberActivityThresholdDays * 1 days;
-        
+
         for (uint256 i = 0; i < members.length; i++) {
-            uint256 lastActivity = genesis.memberLastActivity(members[i]);
+            uint256 lastActivity = activityTracker.memberLastActivity(members[i]);
             if (lastActivity > 0 && (block.timestamp - lastActivity) <= threshold) {
                 activeCount++;
             }
@@ -442,11 +481,11 @@ contract NativeAthena is
         require(msg.sender == bridge, "Only bridge");        
         
         // NEW: Check if oracle is active before accepting dispute
-        require(isOracleActive(oracleName), "Oracle not active - cannot register dispute");
+        require(isOracleActive(oracleName), "Oracle inactive");
         
         // Check if oracle has minimum required members
         IOpenworkGenesis.Oracle memory oracle = genesis.getOracle(oracleName);
-        require(oracle.members.length >= minOracleMembers, "Oracle not active");
+        require(oracle.members.length >= minOracleMembers, "Min members");
         
         // Increment dispute counter for this job
         jobDisputeCounters[jobId]++;
@@ -467,7 +506,7 @@ contract NativeAthena is
         require(msg.sender == bridge, "Only bridge");
         
         // NEW: Check oracle must be active before accepting skill verification
-        require(isOracleActive(targetOracleName), "Skill verification not available - oracle is not active (needs 20+ active members)");
+        require(isOracleActive(targetOracleName), "Oracle inactive");
         
         uint256 applicationId = genesis.applicationCounter();
         genesis.setSkillApplication(applicationId, applicant, applicationHash, feeAmount, targetOracleName);
@@ -476,7 +515,7 @@ contract NativeAthena is
     }
     
     function handleAskAthena(address applicant, string memory description, string memory hash, string memory targetOracle, string memory fees) external {
-        require(msg.sender == address(bridge), "Only bridge can call this function");
+        require(msg.sender == address(bridge), "Bridge");
         
         uint256 athenaId = genesis.askAthenaCounter();
         genesis.setAskAthenaApplication(athenaId, applicant, description, hash, targetOracle, fees);
@@ -532,8 +571,9 @@ contract NativeAthena is
         string[] memory _shortDescriptions,
         string[] memory _hashOfDetails,
         address[][] memory _skillVerifiedAddresses
-    ) external onlyOwner {
-        require(address(oracleManager) != address(0), "Oracle manager not set");
+    ) external {
+        require(admins[msg.sender], "Auth");
+        require(address(oracleManager) != address(0), "No OracleMgr");
         oracleManager.addOrUpdateOracle(_names, _members, _shortDescriptions, _hashOfDetails, _skillVerifiedAddresses);
     }
     
@@ -544,12 +584,12 @@ contract NativeAthena is
         string memory _hashOfDetails,
         address[] memory _skillVerifiedAddresses
     ) external onlyDAO {
-        require(address(oracleManager) != address(0), "Oracle manager not set");
+        require(address(oracleManager) != address(0), "No OracleMgr");
         oracleManager.addSingleOracle(_name, _members, _shortDescription, _hashOfDetails, _skillVerifiedAddresses);
     }
 
     function addMembers(address[] memory _members, string memory _oracleName) external onlyDAO {
-        require(address(oracleManager) != address(0), "Oracle manager not set");
+        require(address(oracleManager) != address(0), "No OracleMgr");
         oracleManager.addMembers(_members, _oracleName);
     }
 
@@ -560,12 +600,12 @@ contract NativeAthena is
     }
     
     function removeMemberFromOracle(string memory _oracleName, address _memberToRemove) external onlyDAO {
-        require(address(oracleManager) != address(0), "Oracle manager not set");
+        require(address(oracleManager) != address(0), "No OracleMgr");
         oracleManager.removeMemberFromOracle(_oracleName, _memberToRemove);
     }
 
     function removeOracle(string[] memory _oracleNames) external onlyDAO {
-        require(address(oracleManager) != address(0), "Oracle manager not set");
+        require(address(oracleManager) != address(0), "No OracleMgr");
         oracleManager.removeOracle(_oracleNames);
     }
     
@@ -573,10 +613,10 @@ contract NativeAthena is
     
     function finalizeSkillVerification(uint256 _applicationId) external {
         IOpenworkGenesis.SkillVerificationApplication memory application = genesis.getSkillApplication(_applicationId);
-        require(application.applicant != address(0), "Application does not exist");
-        require(!application.isFinalized, "Already finalized");
+        require(application.applicant != address(0), "No app");
+        require(!application.isFinalized, "Finalized");
         require(application.isVotingActive, "Voting not active");
-        require(block.timestamp > application.timeStamp + (votingPeriodMinutes * 60), "Voting period not expired");
+        require(block.timestamp > application.timeStamp + (votingPeriodMinutes * 60), "Wait");
         
         bool result = application.votesFor > application.votesAgainst;
         genesis.finalizeSkillVerification(_applicationId, result);
@@ -600,11 +640,11 @@ contract NativeAthena is
         bool _voteFor, 
         address _claimAddress
     ) external {
-        require(canVote(msg.sender), "Insufficient stake or earned tokens to vote");
-        require(_claimAddress != address(0), "Claim address cannot be zero");
+        require(canVote(msg.sender), "No stake");
+        require(_claimAddress != address(0), "No claim");
         
         uint256 voteWeight = getUserVotingPower(msg.sender);
-        require(voteWeight > 0, "No voting power");
+        require(voteWeight > 0, "No power");
         
         // STORE VOTER DATA IN GENESIS - before routing
         if (_votingType == VotingType.Dispute) {
@@ -634,15 +674,15 @@ contract NativeAthena is
         uint256 voteWeight
     ) internal {
         IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(_disputeId);
-        require(dispute.timeStamp > 0, "Dispute does not exist");
-        require(!genesis.hasUserVotedOnDispute(_disputeId, msg.sender), "Already voted on this dispute");
-        require(dispute.isVotingActive, "Voting is not active for this dispute");
-        require(block.timestamp <= dispute.timeStamp + (votingPeriodMinutes * 60), "Voting period has expired");
+        require(dispute.timeStamp > 0, "No dispute");
+        require(!genesis.hasUserVotedOnDispute(_disputeId, msg.sender), "Voted");
+        require(dispute.isVotingActive, "No voting");
+        require(block.timestamp <= dispute.timeStamp + (votingPeriodMinutes * 60), "Expired");
         
         genesis.setDisputeVote(_disputeId, msg.sender);
         
         // NEW: Record member activity
-        genesis.updateMemberActivity(msg.sender);
+        activityTracker.updateMemberActivity(msg.sender);
         
         if (_voteFor) {
             genesis.updateDisputeVotes(_disputeId, dispute.votesFor + voteWeight, dispute.votesAgainst);
@@ -665,7 +705,7 @@ contract NativeAthena is
         
         // Get application from genesis
         IOpenworkGenesis.SkillVerificationApplication memory application = genesis.getSkillApplication(applicationId);
-        require(application.applicant != address(0), "Application does not exist");
+        require(application.applicant != address(0), "No app");
         require(!genesis.hasUserVotedOnSkillApplication(applicationId, msg.sender), "Already voted");
         require(application.isVotingActive, "Voting not active");
         require(block.timestamp <= application.timeStamp + (votingPeriodMinutes * 60), "Voting expired");
@@ -674,7 +714,7 @@ contract NativeAthena is
         if (isOracleActive(application.targetOracleName)) {
             require(
                 isOracleMember(msg.sender, application.targetOracleName),
-                "Only oracle members can vote on active oracle applications"
+                "Oracle member"
             );
         }
         // If oracle is inactive, existing canVote() check allows all DAO members
@@ -683,7 +723,7 @@ contract NativeAthena is
         genesis.setSkillApplicationVote(applicationId, msg.sender);
         
         // NEW: Record member activity
-        genesis.updateMemberActivity(msg.sender);
+        activityTracker.updateMemberActivity(msg.sender);
         
         // Update vote counts in genesis
         if (_voteFor) {
@@ -707,16 +747,16 @@ contract NativeAthena is
         
         // Get askAthena application from genesis
         IOpenworkGenesis.AskAthenaApplication memory athenaApp = genesis.getAskAthenaApplication(athenaId);
-        require(athenaApp.applicant != address(0), "AskAthena application does not exist");
-        require(!genesis.hasUserVotedOnAskAthena(athenaId, msg.sender), "Already voted on this AskAthena application");
-        require(athenaApp.isVotingActive, "Voting is not active for this AskAthena application");
-        require(block.timestamp <= athenaApp.timeStamp + (votingPeriodMinutes * 60), "Voting period has expired");
+        require(athenaApp.applicant != address(0), "No app");
+        require(!genesis.hasUserVotedOnAskAthena(athenaId, msg.sender), "Voted");
+        require(athenaApp.isVotingActive, "No voting");
+        require(block.timestamp <= athenaApp.timeStamp + (votingPeriodMinutes * 60), "Expired");
         
         // Record vote in genesis
         genesis.setAskAthenaVote(athenaId, msg.sender);
         
         // NEW: Record member activity
-        genesis.updateMemberActivity(msg.sender);
+        activityTracker.updateMemberActivity(msg.sender);
         
         // Update vote counts in genesis
         if (_voteFor) {
@@ -777,12 +817,12 @@ contract NativeAthena is
     }
     
     function settleDispute(string memory _disputeId) external {
-        require(disputeStartTimes[_disputeId] > 0, "Dispute does not exist");
-        require(block.timestamp >= disputeStartTimes[_disputeId] + (votingPeriodMinutes * 60), "Voting period not ended");
+        require(disputeStartTimes[_disputeId] > 0, "No dispute");
+        require(block.timestamp >= disputeStartTimes[_disputeId] + (votingPeriodMinutes * 60), "Not ended");
         
         IOpenworkGenesis.Dispute memory dispute = genesis.getDispute(_disputeId);
-        require(dispute.timeStamp > 0, "Dispute does not exist");
-        require(!dispute.isFinalized, "Dispute already finalized");
+        require(dispute.timeStamp > 0, "No dispute");
+        require(!dispute.isFinalized, "Finalized");
         
         bool disputeRaiserWins = dispute.votesFor > dispute.votesAgainst;
         genesis.finalizeDispute(_disputeId, disputeRaiserWins);
@@ -853,10 +893,10 @@ contract NativeAthena is
     
     function settleAskAthena(uint256 _athenaId) external {
         IOpenworkGenesis.AskAthenaApplication memory athenaApp = genesis.getAskAthenaApplication(_athenaId);
-        require(athenaApp.applicant != address(0), "AskAthena application does not exist");
-        require(!athenaApp.isFinalized, "Already finalized");
+        require(athenaApp.applicant != address(0), "No app");
+        require(!athenaApp.isFinalized, "Finalized");
         require(athenaApp.isVotingActive, "Voting not active");
-        require(block.timestamp > athenaApp.timeStamp + (votingPeriodMinutes * 60), "Voting period not expired");
+        require(block.timestamp > athenaApp.timeStamp + (votingPeriodMinutes * 60), "Wait");
         
         bool result = athenaApp.votesFor > athenaApp.votesAgainst;
         genesis.finalizeAskAthena(_athenaId, result);
@@ -988,11 +1028,13 @@ contract NativeAthena is
     }
     
     // ==================== EMERGENCY FUNCTIONS ====================
-    
-    function withdraw() external onlyOwner {
+
+    function withdraw() external {
+        require(admins[msg.sender], "Auth");
         uint256 balance = address(this).balance;
-        require(balance > 0, "No ETH balance to withdraw");
-        payable(owner()).transfer(balance);
+        require(balance > 0, "No balance");
+        (bool success, ) = payable(msg.sender).call{value: balance}("");
+        require(success, "Failed");
     }
     
     // Allow contract to receive ETH for paying fees

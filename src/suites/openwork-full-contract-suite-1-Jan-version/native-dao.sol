@@ -54,9 +54,6 @@ interface IOpenworkGenesis {
     function updateDelegatedVotingPower(address delegatee, uint256 powerChange, bool increase) external;
     function addProposalId(uint256 proposalId) external;
     function removeStaker(address staker) external;
-    
-    // NEW: Activity tracking for oracle members
-    function updateMemberActivity(address member) external;
 
     // DAO data getters
     function getStake(address staker) external view returns (Stake memory);
@@ -70,6 +67,11 @@ interface IOpenworkGenesis {
     function getProposalCount() external view returns (uint256);
     function getIsStaker(address staker) external view returns (bool);
     function getActiveStakersCount() external view returns (uint256);
+}
+
+// Interface for ActivityTracker contract (separated from Genesis due to size limits)
+interface IActivityTracker {
+    function updateMemberActivity(address member) external;
 }
 
 contract NativeDAO is 
@@ -88,7 +90,10 @@ contract NativeDAO is
     
     // Genesis storage contract
     IOpenworkGenesis public genesis;
-    
+
+    // ActivityTracker contract for member activity tracking
+    IActivityTracker public activityTracker;
+
     // Governance parameters (same as main contract)
     uint256 public proposalStakeThreshold;
     uint256 public votingStakeThreshold;
@@ -99,6 +104,7 @@ contract NativeDAO is
 
     // Governance/Admin pattern
     mapping(address => bool) public admins;
+    mapping(address => bool) public authorizedContracts;
 
     struct Stake {
         uint256 amount;
@@ -115,11 +121,11 @@ contract NativeDAO is
     
     // Events
     event AdminUpdated(address indexed admin, bool status);
+    event AuthorizedContractAdded(address indexed contractAddress);
+    event AuthorizedContractRemoved(address indexed contractAddress);
     event StakeDataReceived(address indexed staker, uint256 amount, bool isActive);
     event EarnerUpdated(address indexed earner, uint256 newBalance, uint256 totalGovernanceActions);
     event DelegateChanged(address indexed delegator, address indexed fromDelegate, address indexed toDelegate);
-    event CrossContractCallFailed(address indexed account, string reason);
-    event CrossContractCallSuccess(address indexed account);
     event NOWJContractUpdated(address indexed oldContract, address indexed newContract);
     event BridgeUpdated(address indexed oldBridge, address indexed newBridge);
     event GenesisUpdated(address indexed oldGenesis, address indexed newGenesis);
@@ -170,25 +176,45 @@ contract NativeDAO is
         admins[_admin] = _status;
         emit AdminUpdated(_admin, _status);
     }
-    
+
+    function addAuthorizedContract(address _contract) external {
+        require(admins[msg.sender], "Admin");
+        authorizedContracts[_contract] = true;
+        emit AuthorizedContractAdded(_contract);
+    }
+
+    function removeAuthorizedContract(address _contract) external {
+        require(admins[msg.sender], "Admin");
+        authorizedContracts[_contract] = false;
+        emit AuthorizedContractRemoved(_contract);
+    }
+
     // ==================== CONTRACT SETUP FUNCTIONS ====================
-    
-    function setNOWJContract(address _nowjContract) external onlyOwner {
+
+    function setNOWJContract(address _nowjContract) external {
+        require(admins[msg.sender], "Admin");
         address oldContract = address(nowjContract);
         nowjContract = INativeOpenWorkJobContract(_nowjContract);
         emit NOWJContractUpdated(oldContract, _nowjContract);
     }
     
-    function setBridge(address _bridge) external onlyOwner {
+    function setBridge(address _bridge) external {
+        require(admins[msg.sender], "Admin");
         address oldBridge = address(bridge);
         bridge = INativeChainBridge(_bridge);
         emit BridgeUpdated(oldBridge, _bridge);
     }
-    
-    function setGenesis(address _genesis) external onlyOwner {
+
+    function setGenesis(address _genesis) external {
+        require(admins[msg.sender], "Admin");
         address oldGenesis = address(genesis);
         genesis = IOpenworkGenesis(_genesis);
         emit GenesisUpdated(oldGenesis, _genesis);
+    }
+
+    function setActivityTracker(address _activityTracker) external {
+        require(admins[msg.sender], "Admin");
+        activityTracker = IActivityTracker(_activityTracker);
     }
     
     // ==================== GOVERNANCE ELIGIBILITY CHECK FUNCTIONS ====================
@@ -249,7 +275,7 @@ contract NativeDAO is
         uint256 durationMinutes,
         bool isActive
     ) external {
-        require(msg.sender == address(bridge), "Bridge");
+        require(authorizedContracts[msg.sender], "Auth");
         
         // Store in Genesis
         genesis.setStake(staker, amount, unlockTime, durationMinutes, isActive);
@@ -330,42 +356,6 @@ contract NativeDAO is
         
         total = own + delegated + reward;
     }
-    
-    function getGovernanceEligibility(address account) external view returns (bool canProposeFlag, bool canVoteFlag, uint256 stakeAmount, uint256 rewardTokens) {
-        IOpenworkGenesis.Stake memory userStake = genesis.getStake(account);
-        stakeAmount = userStake.isActive ? userStake.amount : 0;
-        
-        if (address(nowjContract) != address(0)) {
-            uint256 earnedTokens = nowjContract.getUserEarnedTokens(account);
-            uint256 teamTokens = nowjContract.teamTokensAllocated(account);
-            rewardTokens = earnedTokens + teamTokens;
-        }
-        
-        canProposeFlag = canPropose(account);
-        canVoteFlag = canVote(account);
-    }
-    
-    function getComprehensiveGovernanceInfo(address account) external view returns (
-        bool hasActiveStake,
-        uint256 stakeAmount,
-        uint256 earnedTokens,
-        bool meetsProposalThreshold,
-        bool meetsVotingThreshold,
-        uint256 votingPower
-    ) {
-        IOpenworkGenesis.Stake memory userStake = genesis.getStake(account);
-        hasActiveStake = userStake.isActive;
-        stakeAmount = hasActiveStake ? userStake.amount : 0;
-        
-        earnedTokens = 0;
-        if (address(nowjContract) != address(0)) {
-            earnedTokens = nowjContract.getUserEarnedTokens(account);
-        }
-        
-        meetsProposalThreshold = canPropose(account);
-        meetsVotingThreshold = canVote(account);
-        votingPower = _getVotes(account, 0, "");
-    }
 
     function getGovernanceThresholds() external view returns (uint256 proposalStakeThreshold_, uint256 votingStakeThreshold_, uint256 proposalRewardThreshold_, uint256 votingRewardThreshold_) {
         return (proposalStakeThreshold, votingStakeThreshold, proposalRewardThreshold, votingRewardThreshold);
@@ -414,8 +404,8 @@ contract NativeDAO is
             }
         }
         
-        // NEW: Record member activity for oracle tracking
-        genesis.updateMemberActivity(account);
+        // Record member activity for oracle tracking
+        activityTracker.updateMemberActivity(account);
         
         // IMPORTANT: Call local NOWJC to increment governance action
         require(address(nowjContract) != address(0), "NOWJ not set");
@@ -441,8 +431,8 @@ contract NativeDAO is
             }
         }
         
-        // NEW: Record member activity for oracle tracking
-        genesis.updateMemberActivity(msg.sender);
+        // Record member activity for oracle tracking
+        activityTracker.updateMemberActivity(msg.sender);
         
         // IMPORTANT: Call local NOWJC to increment governance action
         require(address(nowjContract) != address(0), "NOWJ not set");

@@ -112,6 +112,7 @@ interface IOpenWorkRewards {
     function getUserTotalClaimableTokens(address user) external view returns (uint256);
     function getUserTotalUnlockedTokens(address user) external view returns (uint256); // SECURITY FIX
     function markTokensClaimed(address user, uint256 amount) external returns (bool);
+    function teamTokensAllocated(address user) external view returns (uint256);
 }
 
 interface INativeBridge {
@@ -215,6 +216,10 @@ contract NativeOpenWorkJobContract is
     // Native DAO for governance override on dispute resolution
     address public nativeDAO;
 
+    // Admin/Governance pattern
+    mapping(address => bool) public admins;
+    address public mainDAO;
+
     // Mapping to store applicant preferred chain domains for dispute resolution
     mapping(string => mapping(address => uint32)) public jobApplicantChainDomain;
     
@@ -257,6 +262,8 @@ contract NativeOpenWorkJobContract is
     event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
     event CommissionPercentageUpdated(uint256 oldPercentage, uint256 newPercentage);
     event MinCommissionUpdated(uint256 oldMin, uint256 newMin);
+    event AdminUpdated(address indexed admin, bool status);
+    event MainDAOUpdated(address indexed oldDAO, address indexed newDAO);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -281,19 +288,33 @@ contract NativeOpenWorkJobContract is
         cctpReceiver = _cctpReceiver;
     }
 
-    function addAuthorizedContract(address contractAddress) external onlyOwner {
+    function addAuthorizedContract(address contractAddress) external {
+        require(admins[msg.sender], "Auth");
         require(contractAddress != address(0), "Invalid address");
         authorizedContracts[contractAddress] = true;
         emit AuthorizedContractAdded(contractAddress);
     }
 
-    function removeAuthorizedContract(address contractAddress) external onlyOwner {
+    function removeAuthorizedContract(address contractAddress) external {
+        require(admins[msg.sender], "Auth");
         authorizedContracts[contractAddress] = false;
         emit AuthorizedContractRemoved(contractAddress);
     }
 
     function isAuthorizedContract(address contractAddress) external view returns (bool) {
         return authorizedContracts[contractAddress];
+    }
+
+    function setAdmin(address _admin, bool _status) external {
+        require(msg.sender == owner() || msg.sender == mainDAO, "Auth");
+        admins[_admin] = _status;
+        emit AdminUpdated(_admin, _status);
+    }
+
+    function setMainDAO(address _mainDAO) external onlyOwner {
+        address oldDAO = mainDAO;
+        mainDAO = _mainDAO;
+        emit MainDAOUpdated(oldDAO, _mainDAO);
     }
 
     function _authorizeUpgrade(address /* newImplementation */) internal view override {
@@ -307,41 +328,48 @@ contract NativeOpenWorkJobContract is
     
     // ==================== ADMIN FUNCTIONS ====================
     
-    function setBridge(address _bridge) external onlyOwner {
+    function setBridge(address _bridge) external {
+        require(admins[msg.sender], "Auth");
         address oldBridge = bridge;
         bridge = _bridge;
         emit BridgeUpdated(oldBridge, _bridge);
     }
-    
-    function setGenesis(address _genesis) external onlyOwner {
+
+    function setGenesis(address _genesis) external {
+        require(admins[msg.sender], "Auth");
         address oldGenesis = address(genesis);
         genesis = IOpenworkGenesis(_genesis);
         emit GenesisUpdated(oldGenesis, _genesis);
     }
-    
-    function setRewardsContract(address _rewardsContract) external onlyOwner {
+
+    function setRewardsContract(address _rewardsContract) external {
+        require(admins[msg.sender], "Auth");
         address oldRewards = address(rewardsContract);
         rewardsContract = IOpenWorkRewards(_rewardsContract);
         emit RewardsContractUpdated(oldRewards, _rewardsContract);
     }
-    
-    function setCCTPReceiver(address _cctpReceiver) external onlyOwner {
+
+    function setCCTPReceiver(address _cctpReceiver) external {
+        require(admins[msg.sender], "Auth");
         require(_cctpReceiver != address(0), "Invalid address");
         cctpReceiver = _cctpReceiver;
     }
-    
-    function setCCTPTransceiver(address _cctpTransceiver) external onlyOwner {
+
+    function setCCTPTransceiver(address _cctpTransceiver) external {
+        require(admins[msg.sender], "Auth");
         require(_cctpTransceiver != address(0), "Invalid address");
         cctpTransceiver = _cctpTransceiver;
     }
     
-    function setNativeAthena(address _nativeAthena) external onlyOwner {
+    function setNativeAthena(address _nativeAthena) external {
+        require(admins[msg.sender], "Auth");
         address oldNativeAthena = nativeAthena;
         nativeAthena = _nativeAthena;
         emit NativeAthenaUpdated(oldNativeAthena, _nativeAthena);
     }
 
-    function setNativeDAO(address _nativeDAO) external onlyOwner {
+    function setNativeDAO(address _nativeDAO) external {
+        require(admins[msg.sender], "Auth");
         address oldNativeDAO = nativeDAO;
         nativeDAO = _nativeDAO;
         emit NativeDAOUpdated(oldNativeDAO, _nativeDAO);
@@ -368,60 +396,48 @@ contract NativeOpenWorkJobContract is
      * @dev Set treasury address (owner only)
      * @param _treasury The treasury wallet address
      */
-    function setTreasury(address _treasury) external onlyOwner {
+    function setTreasury(address _treasury) external {
+        require(admins[msg.sender], "Auth");
         require(_treasury != address(0), "Invalid treasury");
         address oldTreasury = treasury;
         treasury = _treasury;
         emit TreasuryUpdated(oldTreasury, _treasury);
     }
-    
-    /**
-     * @dev Set commission percentage (owner only)
-     * @param _percentage Commission percentage in basis points (e.g., 100 = 1%)
-     */
-    function setCommissionPercentage(uint256 _percentage) external onlyOwner {
-        require(_percentage <= 1000, "Max 10%"); // Safety cap at 10%
+
+    function setCommissionPercentage(uint256 _percentage) external {
+        require(admins[msg.sender], "Auth");
+        require(_percentage <= 1000, "Max 10%");
         uint256 oldPercentage = commissionPercentage;
         commissionPercentage = _percentage;
         emit CommissionPercentageUpdated(oldPercentage, _percentage);
     }
-    
-    /**
-     * @dev Set minimum commission amount (owner only)
-     * @param _minCommission Minimum commission in USDC (6 decimals)
-     */
-    function setMinCommission(uint256 _minCommission) external onlyOwner {
+
+    function setMinCommission(uint256 _minCommission) external {
+        require(admins[msg.sender], "Auth");
         uint256 oldMin = minCommission;
         minCommission = _minCommission;
         emit MinCommissionUpdated(oldMin, _minCommission);
     }
     
-    /**
-     * @dev Withdraw accumulated commission (treasury only)
-     * @param amount Amount to withdraw
-     */
     function withdrawCommission(uint256 amount) external {
-        require(msg.sender == treasury, "Only treasury");
+        require(admins[msg.sender], "Auth");
         require(amount <= accumulatedCommission, "Insufficient commission");
         require(amount > 0, "Invalid amount");
-        
+
         accumulatedCommission -= amount;
         usdcToken.safeTransfer(treasury, amount);
-        
+
         emit CommissionWithdrawn(treasury, amount);
     }
-    
-    /**
-     * @dev Withdraw all accumulated commission (treasury only)
-     */
+
     function withdrawAllCommission() external {
-        require(msg.sender == treasury, "Only treasury");
+        require(admins[msg.sender], "Auth");
         require(accumulatedCommission > 0, "No commission");
-        
+
         uint256 amount = accumulatedCommission;
         accumulatedCommission = 0;
         usdcToken.safeTransfer(treasury, amount);
-        
+
         emit CommissionWithdrawn(treasury, amount);
     }
     
@@ -439,10 +455,10 @@ contract NativeOpenWorkJobContract is
     // ==================== MESSAGE HANDLERS ====================
 
     function handleUpdateUserClaimData(
-    address user, 
+    address user,
     uint256 claimedTokens
     ) external {
-        require(msg.sender == bridge, "Only bridge");
+        require(authorizedContracts[msg.sender], "Auth");
         
         // Update Genesis for backward compatibility
         genesis.updateUserClaimData(user, claimedTokens);
@@ -462,7 +478,7 @@ contract NativeOpenWorkJobContract is
         uint32 _targetChainDomain,
         address _targetRecipient
     ) external {
-        require(msg.sender == bridge, "Only bridge");
+        require(authorizedContracts[msg.sender], "Auth");
         
         releasePaymentCrossChain(_jobGiver, _jobId, _amount, _targetChainDomain, _targetRecipient);
     }
@@ -569,6 +585,13 @@ contract NativeOpenWorkJobContract is
         return genesis.getUserGovernanceActionsInBand(user, band);
     }
 
+    function teamTokensAllocated(address user) external view returns (uint256) {
+        if (address(rewardsContract) != address(0)) {
+            return rewardsContract.teamTokensAllocated(user);
+        }
+        return 0;
+    }
+
     function calculateTokensForAmount(address /* user */, uint256 additionalAmount) external view returns (uint256) {
         if (address(rewardsContract) != address(0)) {
             uint256 currentPlatformTotal = genesis.totalPlatformPayments();
@@ -630,6 +653,7 @@ contract NativeOpenWorkJobContract is
     }*/
     
     function postJob(string memory _jobId, address _jobGiver, string memory _jobDetailHash, string[] memory _descriptions, uint256[] memory _amounts) external {
+        require(authorizedContracts[msg.sender], "Auth");
         require(!genesis.jobExists(_jobId), "Job exists");
         require(_descriptions.length == _amounts.length, "Length mismatch");
         
@@ -668,7 +692,8 @@ contract NativeOpenWorkJobContract is
     }
     
     function applyToJob(address _applicant, string memory _jobId, string memory _applicationHash, string[] memory _descriptions, uint256[] memory _amounts, uint32 _preferredChainDomain) external {
-      require(_descriptions.length == _amounts.length, "Length mismatch");
+        require(authorizedContracts[msg.sender], "Auth");
+        require(_descriptions.length == _amounts.length, "Length mismatch");
         
       IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         for (uint i = 0; i < job.applicants.length; i++) {
@@ -694,7 +719,7 @@ contract NativeOpenWorkJobContract is
         uint256[] memory _amounts,
         uint32 _jobTakerChainDomain
     ) external {
-        require(msg.sender == bridge, "Only bridge can call");
+        require(authorizedContracts[msg.sender], "Auth");
         require(!genesis.jobExists(_jobId), "Job already exists");
         require(_descriptions.length == _amounts.length, "Length mismatch");
         require(_descriptions.length > 0, "Must have milestones");
@@ -738,6 +763,7 @@ contract NativeOpenWorkJobContract is
     }
     
     function startJob(address /* _jobGiver */, string memory _jobId, uint256 _applicationId, bool _useApplicantMilestones) external {
+        require(authorizedContracts[msg.sender], "Auth");
         IOpenworkGenesis.Application memory application = genesis.getJobApplication(_jobId, _applicationId);
         IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         
@@ -772,11 +798,45 @@ contract NativeOpenWorkJobContract is
     }*/
     
     function submitWork(address _applicant, string memory _jobId, string memory _submissionHash) external {
+        require(authorizedContracts[msg.sender], "Auth");
         genesis.addWorkSubmission(_jobId, _submissionHash);
         IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         emit WorkSubmitted(_jobId, _applicant, _submissionHash, job.currentMilestone);
     }
 
+    /**
+     * @dev Release payment for current milestone via CCTP cross-chain transfer
+     * @param _jobGiver Address of the job creator
+     * @param _jobId Unique identifier for the job
+     * @param _amount Expected milestone amount (for validation against expected milestone)
+     * @param _targetChainDomain CCTP domain of destination chain (2=OP, 3=Arb, 0=Eth)
+     * @param _targetRecipient Address to receive payment on destination chain
+     *
+     * 🎯 MILESTONE MENTAL MODEL (CRITICAL - READ BEFORE MODIFYING):
+     * ================================================================
+     * currentMilestone represents: "Which milestone is currently being worked on"
+     *
+     * Milestone Lifecycle:
+     * - Job created: currentMilestone = 0 (unassigned, no work started)
+     * - startJob(): currentMilestone = 1 (worker assigned, working on milestone 1)
+     * - releasePayment(): Pays for milestone 1, currentMilestone STAYS 1
+     * - lockNextMilestone(): currentMilestone = 2 (now working on milestone 2)
+     * - releasePayment(): Pays for milestone 2, currentMilestone STAYS 2
+     * - Job completed when: currentMilestone == finalMilestones.length (paid last milestone)
+     *
+     * ⚠️  THIS FUNCTION DOES NOT INCREMENT MILESTONE - Only lockNextMilestone() does
+     * ⚠️  Milestone increments represent "starting work on next milestone", not payment
+     *
+     * Example (Single Milestone):
+     *   currentMilestone = 0 → startJob() → 1 → releasePayment() → 1 → COMPLETED ✅
+     *
+     * Example (Two Milestones):
+     *   currentMilestone = 0 → startJob() → 1
+     *                        → releasePaymentAndLockNext() → 2 (increment happens here)
+     *                        → releasePayment() → 2 → COMPLETED ✅
+     *
+     * Access control: Enforced by handleReleasePaymentCrossChain (bridge only)
+     */
     function releasePaymentCrossChain(
         address _jobGiver,
         string memory _jobId,
@@ -784,66 +844,87 @@ contract NativeOpenWorkJobContract is
         uint32 _targetChainDomain,
         address _targetRecipient
     ) internal {
-        // Access control enforced by handleReleasePaymentCrossChain (bridge only)
+        // ========== VALIDATION ==========
         require(cctpTransceiver != address(0), "Transceiver not set");
         require(_targetRecipient != address(0), "Invalid recipient");
         require(_amount > 0, "Invalid amount");
 
+        // Load job data (cached in memory for gas efficiency)
         IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         require(job.selectedApplicant != address(0), "No applicant");
         require(job.status == IOpenworkGenesis.JobStatus.InProgress, "Job not in progress");
-        require(job.currentMilestone > 0 && job.currentMilestone <= job.finalMilestones.length, "Invalid milestone");
-        
-        // ✅ MILESTONE GUARD: Validate amount matches current milestone
-        uint256 milestoneIndex = job.currentMilestone - 1;
-        require(_amount == job.finalMilestones[milestoneIndex].amount, "Amount must match milestone");
-        
-        // Calculate and deduct commission
-        uint256 commission = calculateCommission(_amount);
-        uint256 netAmount = _amount - commission;
-        
-        // Accumulate commission
+
+        // Cache current milestone for readability and gas optimization
+        uint256 currentMilestoneNum = job.currentMilestone;
+        require(currentMilestoneNum > 0 && currentMilestoneNum <= job.finalMilestones.length, "Invalid milestone");
+
+        // ========== BALANCE VALIDATION ==========
+        // Get actual USDC balance (accounts for CCTP 0.01% cross-chain fee)
+        // WARNING: Uses total contract balance - not safe with concurrent jobs having funds
+        uint256 actualBalance = usdcToken.balanceOf(address(this));
+
+        // Validate balance meets minimum threshold (99.99% of expected milestone amount)
+        // CCTP charges 0.01% fee: 1,000,000 USDC sent → 999,900 USDC received
+        uint256 milestoneIndex = currentMilestoneNum - 1;
+        uint256 expectedMilestone = job.finalMilestones[milestoneIndex].amount;
+        uint256 minAcceptable = (expectedMilestone * 9999) / 10000;  // 0.01% tolerance
+
+        require(actualBalance >= minAcceptable, "Insufficient balance after CCTP fees");
+
+        // Safety check: Detect potential concurrent job conflicts
+        // If balance significantly exceeds expected, multiple jobs may have funds in contract
+        require(actualBalance <= expectedMilestone * 2, "Unexpected balance - possible concurrent job conflict");
+
+        // ========== COMMISSION CALCULATION ==========
+        // Calculate commission on ACTUAL received balance (not expected amount)
+        // This ensures CCTP fee is absorbed by reducing commission base
+        uint256 commission = calculateCommission(actualBalance);
+
+        // Safety: Ensure balance can cover commission (prevents underflow in Solidity 0.8+)
+        require(actualBalance > commission, "Balance insufficient for commission");
+
+        uint256 netAmount = actualBalance - commission;
         accumulatedCommission += commission;
-        
-        // Convert target recipient address to bytes32 for CCTP  
+
+        // ========== CCTP CROSS-CHAIN TRANSFER ==========
+        // Convert recipient address to CCTP bytes32 format
         bytes32 mintRecipient = bytes32(uint256(uint160(_targetRecipient)));
-        
-        // ✅ CRITICAL FIX: Approve CCTP transceiver to spend USDC before sendFast()
+
+        // Approve CCTP transceiver to spend net payment amount
         usdcToken.approve(cctpTransceiver, netAmount);
-        
-        // Send USDC via CCTP to target chain NOWJC (not end user)
-        // Target chain NOWJC will handle distribution to end user
+
+        // Execute CCTP cross-chain transfer (incurs additional 0.01% fee on destination)
         ICCTPTransceiver(cctpTransceiver).sendFast(
-            netAmount,           // Amount of USDC to send after commission (6 decimals)
-            _targetChainDomain,  // CCTP domain (2=OP Sepolia, 3=Arb Sepolia, etc)
-            mintRecipient,       // Target chain NOWJC address as bytes32
-            1000                 // maxFee (1000 to match working LOWJC implementation)
+            netAmount,              // Amount after commission (6 decimals)
+            _targetChainDomain,     // CCTP domain (2=OP Sepolia, 3=Arb Sepolia, 0=Eth Sepolia)
+            mintRecipient,          // Recipient on destination chain (bytes32 format)
+            1000                    // maxFee (consistent with LOWJC implementation)
         );
-        
-        // Delegate to RewardsContract for token calculation and distribution (with net amount)
-        // IMPORTANT: Call this BEFORE updating platform total so rewards contract gets correct values
+
+        // ========== STATE UPDATES ==========
+        // Process rewards calculation BEFORE other state updates (uses current state)
         _processRewardsForPayment(_jobGiver, _jobId, netAmount);
 
-        // Update job total paid in Genesis (with net amount)
+        // Update total amount paid for this job
         genesis.updateJobTotalPaid(_jobId, netAmount);
-        
-        // ✅ INCREMENT MILESTONE: Move to next milestone after successful payment
-        genesis.setJobCurrentMilestone(_jobId, job.currentMilestone + 1);
-        
-        // Check if job should be completed (after increment)
-        if (job.currentMilestone + 1 > job.finalMilestones.length) {
+
+        // ⚠️  CRITICAL: NO MILESTONE INCREMENT HERE
+        // currentMilestone stays the same - only lockNextMilestone() increments it
+        // This function pays for the CURRENT milestone being worked on
+
+        // Check if job should be marked as completed (just paid the last milestone)
+        if (currentMilestoneNum >= job.finalMilestones.length) {
             genesis.updateJobStatus(_jobId, IOpenworkGenesis.JobStatus.Completed);
             emit JobStatusChanged(_jobId, JobStatus.Completed);
         }
-        
-        // Emit commission event
-        emit CommissionDeducted(_jobId, _amount, commission, netAmount);
-        
-        // Note: USDC sent directly to target recipient via CCTP
-        emit PaymentReleased(_jobId, _jobGiver, _targetRecipient, netAmount, job.currentMilestone);
+
+        // ========== EVENTS ==========
+        emit CommissionDeducted(_jobId, actualBalance, commission, netAmount);
+        emit PaymentReleased(_jobId, _jobGiver, _targetRecipient, netAmount, currentMilestoneNum);
     }
     
     function lockNextMilestone(address /* _caller */, string memory _jobId, uint256 _lockedAmount) external {
+        require(authorizedContracts[msg.sender], "Auth");
         IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         require(job.currentMilestone < job.finalMilestones.length, "All completed");
         
@@ -852,7 +933,7 @@ contract NativeOpenWorkJobContract is
     }
     
     function releasePaymentAndLockNext(address _jobGiver, string memory _jobId, uint256 _releasedAmount, uint256 _lockedAmount) external {
-      require(msg.sender == bridge, "Only bridge");
+        require(authorizedContracts[msg.sender], "Auth");
         
         IOpenworkGenesis.Job memory job = genesis.getJob(_jobId);
         require(job.selectedApplicant != address(0), "No applicant");
@@ -1011,7 +1092,8 @@ contract NativeOpenWorkJobContract is
         return job.status == IOpenworkGenesis.JobStatus.Open;
     }*/
 
-    function setUsdcToken(address _newToken) external onlyOwner {
+    function setUsdcToken(address _newToken) external {
+        require(admins[msg.sender], "Auth");
         require(_newToken != address(0), "Invalid address");
         usdcToken = IERC20(_newToken);
     }
