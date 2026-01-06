@@ -9,6 +9,7 @@ pragma solidity ^0.8.19;
 
 interface IERC20 {
     function approve(address spender, uint256 amount) external returns (bool);
+    function transfer(address to, uint256 amount) external returns (bool);
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
@@ -115,7 +116,7 @@ contract CCTPv2TransceiverWithRewardsDynamic {
         bytes32 mintRecipient,
         uint256 maxFee
     ) external {
-        usdc.transferFrom(msg.sender, address(this), amount);
+        require(usdc.transferFrom(msg.sender, address(this), amount), "Transfer failed");
         usdc.approve(address(tokenMessenger), amount);
         
         tokenMessenger.depositForBurn(
@@ -248,7 +249,7 @@ contract CCTPv2TransceiverWithRewardsDynamic {
 
     function recoverUSDC(uint256 amount) external {
         require(admins[msg.sender], "Only admin");
-        usdc.transferFrom(address(this), msg.sender, amount);
+        require(usdc.transfer(msg.sender, amount), "Transfer failed");
     }
     
     // ==================== REWARD MANAGEMENT ====================
