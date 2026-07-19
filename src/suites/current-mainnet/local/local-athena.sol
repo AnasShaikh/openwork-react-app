@@ -328,7 +328,7 @@ contract LocalAthena is
         uint256 _disputedAmount,
         bytes calldata _nativeOptions
     ) external payable nonReentrant {
-        require(_feeAmount >= minDisputeFee, "Fee below minimum");
+        require(_feeAmount > 0, "Fee amount must be greater than 0");
         require(address(jobContract) != address(0), "Job contract not set");
 
         // Transfer USDC from caller to this contract

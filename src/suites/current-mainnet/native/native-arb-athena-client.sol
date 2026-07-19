@@ -180,12 +180,8 @@ contract NativeArbAthenaClient is
         uint256 _feeAmount,
         uint256 _disputedAmount
     ) external nonReentrant {
-        require(_feeAmount >= minDisputeFee, "Fee below minimum");
+        require(_feeAmount > 0, "Fee must be > 0");
         require(address(jobContract) != address(0), "Job contract not set");
-
-        ILocalOpenWorkJobContract.Job memory job = jobContract.getJob(_jobId);
-        require(job.status == ILocalOpenWorkJobContract.JobStatus.InProgress, "Job not in progress");
-        require(msg.sender == job.jobGiver || msg.sender == job.selectedApplicant, "Not a job party");
 
         // Transfer fee directly to NativeAthena — it holds and distributes the fees
         usdcToken.safeTransferFrom(msg.sender, address(nativeAthena), _feeAmount);
